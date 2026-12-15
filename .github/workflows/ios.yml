@@ -37,6 +37,16 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
 
+      - name: Verify embedded OAuth configuration
+        run: |
+          INFO="build/Build/Products/Release-iphoneos/Mailora.app/Info.plist"
+          CLIENT_ID=$(/usr/libexec/PlistBuddy -c "Print :GOOGLE_CLIENT_ID" "$INFO")
+          REVERSED_ID=$(/usr/libexec/PlistBuddy -c "Print :GOOGLE_REVERSED_CLIENT_ID" "$INFO")
+          test -n "$CLIENT_ID"
+          test -n "$REVERSED_ID"
+          echo "Google OAuth Client ID: present"
+          echo "Google reversed callback scheme: present"
+
       - name: Package unsigned IPA
         run: |
           mkdir -p Payload
