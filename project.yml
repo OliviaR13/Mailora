@@ -33,5 +33,7 @@ targets:
           - CFBundleURLName: Google OAuth
             CFBundleURLSchemes:
               - "$(GOOGLE_REVERSED_CLIENT_ID)"
+        GOOGLE_CLIENT_ID: "$(GOOGLE_CLIENT_ID)"
+        GOOGLE_REVERSED_CLIENT_ID: "$(GOOGLE_REVERSED_CLIENT_ID)"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: false
