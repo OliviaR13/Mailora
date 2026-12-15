@@ -6,13 +6,9 @@ struct MailoraApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
                 .environmentObject(session)
-                .tint(Color.mailoraBlue)
+                .tint(.mailoraBlue)
         }
     }
-}
-
-extension Color {
-    static let mailoraBlue = Color(red: 0.16, green: 0.43, blue: 0.88)
 }

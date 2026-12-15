@@ -8,22 +8,30 @@ import UIKit
 final class GmailSession: NSObject, ObservableObject {
     @Published private(set) var accessToken: String?
     @Published private(set) var emailAddress: String?
+    @Published private(set) var isRestoringSession: Bool
     @Published var isLoading = false
     @Published var errorMessage: String?
+
+    private static let refreshAccount = "refresh_token"
 
     private let clientID = Bundle.main.object(forInfoDictionaryKey: "GOOGLE_CLIENT_ID") as? String ?? ""
     private let callbackScheme = Bundle.main.object(forInfoDictionaryKey: "GOOGLE_REVERSED_CLIENT_ID") as? String ?? ""
     private var authSession: ASWebAuthenticationSession?
     private var currentVerifier: String?
     private var tokenExpiry = Date.distantPast
+    private var refreshTask: Task<String, Error>?
     private var redirectURI: String { "\(callbackScheme):/oauthredirect" }
 
     override init() {
+        let storedToken = KeychainStore.read(account: Self.refreshAccount)
+        isRestoringSession = storedToken != nil
         super.init()
-        if let token = KeychainStore.read(account: "refresh_token") {
-            Task { await refreshAccessToken(using: token) }
+        if let storedToken {
+            Task { await restoreSession(using: storedToken) }
         }
     }
+
+    // MARK: Sign in / out
 
     func signIn() {
         guard clientID.contains(".apps.googleusercontent.com"),
@@ -33,9 +41,9 @@ final class GmailSession: NSObject, ObservableObject {
             return
         }
 
-        let verifier = Self.randomURLSafeString(length: 64)
+        let verifier = Self.randomVerifier()
         currentVerifier = verifier
-        let challenge = Self.base64URL(SHA256.hash(data: Data(verifier.utf8)))
+        let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URLEncodedString
         var components = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
         components.queryItems = [
             URLQueryItem(name: "client_id", value: clientID),
@@ -78,17 +86,40 @@ final class GmailSession: NSObject, ObservableObject {
         accessToken = nil
         emailAddress = nil
         tokenExpiry = .distantPast
-        KeychainStore.delete(account: "refresh_token")
+        refreshTask = nil
+        KeychainStore.delete(account: Self.refreshAccount)
     }
 
+    // MARK: Tokens
+
+    /// Returns a valid access token, refreshing it at most once even when called concurrently.
     func validAccessToken() async throws -> String {
         if let accessToken, tokenExpiry > Date().addingTimeInterval(60) { return accessToken }
-        guard let refreshToken = KeychainStore.read(account: "refresh_token") else {
+        if let refreshTask { return try await refreshTask.value }
+        guard let refreshToken = KeychainStore.read(account: Self.refreshAccount) else {
             throw GmailAPIError.unauthorized
         }
+        let task = Task { try await self.refreshedAccessToken(using: refreshToken) }
+        refreshTask = task
+        defer { refreshTask = nil }
+        return try await task.value
+    }
+
+    private func refreshedAccessToken(using refreshToken: String) async throws -> String {
         try await refreshAccessTokenThrowing(using: refreshToken)
         guard let accessToken else { throw GmailAPIError.unauthorized }
         return accessToken
+    }
+
+    private func restoreSession(using refreshToken: String) async {
+        defer { isRestoringSession = false }
+        do {
+            try await refreshAccessTokenThrowing(using: refreshToken)
+            await loadProfile()
+        } catch {
+            signOut()
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func exchangeCode(_ code: String, verifier: String) async {
@@ -105,16 +136,6 @@ final class GmailSession: NSObject, ObservableObject {
             try applyTokenResponse(payload, preserveRefreshToken: false)
             await loadProfile()
         } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    private func refreshAccessToken(using refreshToken: String) async {
-        do {
-            try await refreshAccessTokenThrowing(using: refreshToken)
-            await loadProfile()
-        } catch {
-            signOut()
             errorMessage = error.localizedDescription
         }
     }
@@ -150,7 +171,7 @@ final class GmailSession: NSObject, ObservableObject {
         accessToken = token
         tokenExpiry = Date().addingTimeInterval(payload["expires_in"] as? Double ?? 3_600)
         if let refresh = payload["refresh_token"] as? String {
-            try KeychainStore.save(refresh, account: "refresh_token")
+            try KeychainStore.save(refresh, account: Self.refreshAccount)
         } else if !preserveRefreshToken {
             throw GmailAPIError.server("未取得 refresh token，请撤销应用授权后重新登录。")
         }
@@ -158,23 +179,17 @@ final class GmailSession: NSObject, ObservableObject {
 
     private func loadProfile() async {
         do {
-            let profile: GmailProfile = try await GmailAPIClient(session: self).get("profile")
-            emailAddress = profile.emailAddress
+            emailAddress = try await GmailAPIClient(session: self).profile().emailAddress
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private static func randomURLSafeString(length: Int) -> String {
-        let bytes = (0..<length).map { _ in UInt8.random(in: 0...255) }
-        return String(base64URL(Data(bytes)).prefix(length))
-    }
+    // MARK: Helpers
 
-    private static func base64URL<D: Sequence>(_ data: D) -> String where D.Element == UInt8 {
-        Data(data).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
+    /// 48 random bytes encode to a 64-character URL-safe PKCE verifier.
+    private static func randomVerifier() -> String {
+        Data((0..<48).map { _ in UInt8.random(in: 0...255) }).base64URLEncodedString
     }
 
     private static func formEncode(_ value: String) -> String {
