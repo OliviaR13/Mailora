@@ -27,6 +27,7 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIUserInterfaceStyle: Automatic
     info:
+      path: Config/Info.plist
       properties:
         CFBundleURLTypes:
           - CFBundleURLName: Google OAuth
