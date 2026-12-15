@@ -20,7 +20,7 @@ jobs:
 
       - name: Create OAuth config
         env:
-          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_ID: 963422500853-ngfp095nepkeklena1ul1vtpp2sddt44.apps.googleusercontent.com
         run: |
           mkdir -p Config
           PREFIX="${GOOGLE_CLIENT_ID%%.apps.googleusercontent.com}"
